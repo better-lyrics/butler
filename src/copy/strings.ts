@@ -780,6 +780,16 @@ export function flagClosedTally(removals: number, keeps: number): string {
 	return `Remove ${removals} · Keep ${keeps}`
 }
 
+export const cohortAlertKickers = {
+	cohort: "-# Vote cohort alert",
+	clique: "-# Vote clique alert",
+	volume: "-# Vote volume alert",
+}
+
+export function volumeAlertLine(votes: number, threshold: number): string {
+	return `Keys under a day old cast ${votes} votes in the last hour (alert level ${threshold}).`
+}
+
 export const digestNoPermission = "You need the Manage Server permission to run this."
 
 export const digestNoChannel =

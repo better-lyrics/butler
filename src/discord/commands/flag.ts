@@ -105,6 +105,9 @@ export async function handleFlagVoteConfirm(
 			await answer(buildQueueResultCard(result.status === "removed" ? flagRemoved : flagKept))
 			await deps.resolveBoardCard(caseId, { kind: result.status }, tallyOf(result))
 			return
+		case "lapsed":
+			await answer(buildQueueResultCard(flagAlreadyDecided))
+			return
 		default:
 			await answer(buildQueueResultCard(flagVoteErrorCopy(result)))
 	}
