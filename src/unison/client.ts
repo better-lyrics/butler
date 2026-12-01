@@ -422,6 +422,25 @@ export type FlagsResult =
 	| { status: "ok"; needed: number; cards: FlagCard[] }
 	| { status: "error"; code: number }
 
+export interface CohortAlert {
+	id: number
+	kind: "cohort" | "clique"
+	detectedAt: number
+	undone: boolean
+	note: string
+}
+
+export interface VolumeAlert {
+	at: number
+	votes: number
+	threshold: number
+}
+
+export type CohortAlertsResult =
+	| { status: "ok"; cohorts: CohortAlert[]; volume: VolumeAlert | null }
+	| { status: "not_deployed" }
+	| { status: "error"; code: number }
+
 export interface FlagTally {
 	removals: number
 	keeps: number
@@ -553,6 +572,7 @@ export interface UnisonClient {
 		note?: string
 	): Promise<RevisionDecisionResult>
 	getFlags(): Promise<FlagsResult>
+	getCohortAlerts(): Promise<CohortAlertsResult>
 	voteFlag(
 		caseId: number,
 		keyId: string,
@@ -867,6 +887,27 @@ function parseFlag(value: unknown): FlagCard | null {
 		removals: finiteOrNull(row.removals) ?? 0,
 		keeps: finiteOrNull(row.keeps) ?? 0,
 	}
+}
+
+function parseCohortAlert(value: unknown): CohortAlert | null {
+	if (!value || typeof value !== "object") return null
+	const row = value as Record<string, unknown>
+	if (!Number.isInteger(row.id)) return null
+	if (row.kind !== "cohort" && row.kind !== "clique") return null
+	return {
+		id: row.id as number,
+		kind: row.kind,
+		detectedAt: finiteOrNull(row.detectedAt) ?? 0,
+		undone: row.undone === true,
+		note: typeof row.note === "string" ? row.note : "",
+	}
+}
+
+function parseVolumeAlert(value: unknown): VolumeAlert | null {
+	if (!value || typeof value !== "object") return null
+	const { at, votes, threshold } = value as Record<string, unknown>
+	if (!isCount(at) || !isCount(votes) || !isCount(threshold)) return null
+	return { at, votes, threshold }
 }
 
 export function createUnisonClient(options: UnisonClientOptions): UnisonClient {
@@ -1322,6 +1363,27 @@ export function createUnisonClient(options: UnisonClientOptions): UnisonClient {
 			}
 			const cards = data.cases.map(parseFlag).filter((card): card is FlagCard => card !== null)
 			return { status: "ok", needed: data.needed, cards }
+		},
+
+		async getCohortAlerts() {
+			const res = await doFetch(`${baseUrl}/committee/cohorts/bot`, { headers: authHeaders })
+			if (res.status === 404) {
+				return { status: "not_deployed" }
+			}
+			if (!res.ok) {
+				return { status: "error", code: res.status }
+			}
+			const json = (await res.json().catch(() => null)) as {
+				data?: { cohorts?: unknown; volume?: unknown }
+			} | null
+			const data = json?.data
+			if (!data || !Array.isArray(data.cohorts)) {
+				return { status: "error", code: res.status }
+			}
+			const cohorts = data.cohorts
+				.map(parseCohortAlert)
+				.filter((alert): alert is CohortAlert => alert !== null)
+			return { status: "ok", cohorts, volume: parseVolumeAlert(data.volume) }
 		},
 
 		async voteFlag(caseId, keyId, remove, note) {

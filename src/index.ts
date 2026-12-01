@@ -4,6 +4,7 @@ import {
 	ALBUM_ART_SIZE,
 	AVATAR_SUGGESTION_RETENTION_MS,
 	AVATAR_SUGGEST_COOLDOWN_MS,
+	COHORT_ALERT_INTERVAL_MS,
 	COUNCIL_GETTING_STARTED_URL,
 	COUNCIL_WELCOME_GIF_URL,
 	MIGRATE_COOLDOWN_MS,
@@ -67,6 +68,7 @@ import {
 import { type PlannedCard, carryForwardStates, syncBoard } from "@/discord/board-sync"
 import { applyBookmarkEdits, bookmarkLookup, planBookmarkEdits } from "@/discord/bookmark-sync"
 import { createDiscordClient } from "@/discord/client"
+import { postCohortAlerts } from "@/discord/cohort-alerts"
 import {
 	avatarCommand,
 	handleAvatarApprove,
@@ -152,7 +154,7 @@ import {
 	buildAvatarCard,
 } from "@/discord/components/avatar-card"
 import { buildBadgeAwardCard } from "@/discord/components/badge-award-card"
-import { buildConnectCard } from "@/discord/components/connect-card"
+import { type CardPayload, buildConnectCard } from "@/discord/components/connect-card"
 import { buildApplicantCard, buildCouncilWelcomeCard } from "@/discord/components/exam-card"
 import { buildPromotionCard } from "@/discord/components/promotion-card"
 import {
@@ -208,25 +210,33 @@ const unison = createUnisonClient({
 	botSecret: config.unison.botSecret,
 })
 
+async function councilChannelId(): Promise<string | null> {
+	const gc = await getGuildConfig(pool, config.guildId)
+	return gc?.enabled && gc.reviewChannelId ? gc.reviewChannelId : null
+}
+
+async function postToChannel(
+	channelId: string,
+	payload: CardPayload,
+	what: string
+): Promise<{ channelId: string; messageId: string } | null> {
+	const channel = await discord.channels.fetch(channelId).catch(() => null)
+	if (!channel?.isTextBased() || !channel.isSendable()) return null
+	const message = await channel.send(payload).catch((err) => {
+		console.error(`${what} post failed`, err)
+		return null
+	})
+	return message ? { channelId: channel.id, messageId: message.id } : null
+}
+
 const flagBoard = createFlagBoardRunner({
 	pool,
 	guildId: config.guildId,
 	unison,
-	async councilChannelId() {
-		const gc = await getGuildConfig(pool, config.guildId)
-		return gc?.enabled && gc.reviewChannelId ? gc.reviewChannelId : null
-	},
+	councilChannelId,
 	editBoardMessage: (channelId, messageId, payload) =>
 		editBoardMessage(channelId, messageId, payload),
-	async postToChannel(channelId, payload) {
-		const channel = await discord.channels.fetch(channelId).catch(() => null)
-		if (!channel?.isTextBased() || !channel.isSendable()) return null
-		const message = await channel.send(payload).catch((err) => {
-			console.error("flag board post failed", err)
-			return null
-		})
-		return message ? { channelId: channel.id, messageId: message.id } : null
-	},
+	postToChannel: (channelId, payload) => postToChannel(channelId, payload, "flag board"),
 })
 
 const migrateCooldown = createCooldown({ windowMs: MIGRATE_COOLDOWN_MS, now: () => Date.now() })
@@ -842,7 +852,25 @@ let syncHandle: ReturnType<typeof setInterval> | null = null
 let reviewHandle: ReturnType<typeof setInterval> | null = null
 let avatarPruneHandle: ReturnType<typeof setInterval> | null = null
 let notifyHandle: ReturnType<typeof setInterval> | null = null
+let cohortAlertHandle: ReturnType<typeof setInterval> | null = null
 let notifying = false
+let postingCohortAlerts = false
+
+async function postCohortAlertsOnce(): Promise<void> {
+	if (postingCohortAlerts) return
+	postingCohortAlerts = true
+	try {
+		await postCohortAlerts({
+			pool,
+			guildId: config.guildId,
+			unison,
+			councilChannelId,
+			postToChannel: (channelId, payload) => postToChannel(channelId, payload, "cohort alert"),
+		})
+	} finally {
+		postingCohortAlerts = false
+	}
+}
 
 async function deliverNotificationsOnce(): Promise<void> {
 	if (notifying) return
@@ -1324,6 +1352,10 @@ discord.once(Events.ClientReady, async (client) => {
 	notifyHandle = setInterval(() => {
 		deliverNotificationsOnce().catch((err) => console.error("notification delivery failed", err))
 	}, NOTIFY_INTERVAL_MS)
+	await postCohortAlertsOnce().catch((err) => console.error("cohort alert post failed", err))
+	cohortAlertHandle = setInterval(() => {
+		postCohortAlertsOnce().catch((err) => console.error("cohort alert post failed", err))
+	}, COHORT_ALERT_INTERVAL_MS)
 })
 
 discord.on(Events.MessageCreate, (message) => {
@@ -1598,6 +1630,7 @@ for (const sig of ["SIGINT", "SIGTERM"] as const) {
 		if (reviewHandle) clearInterval(reviewHandle)
 		if (avatarPruneHandle) clearInterval(avatarPruneHandle)
 		if (notifyHandle) clearInterval(notifyHandle)
+		if (cohortAlertHandle) clearInterval(cohortAlertHandle)
 		await discord.destroy()
 		await pool.end()
 		process.exit(0)

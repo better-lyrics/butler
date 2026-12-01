@@ -150,3 +150,9 @@ CREATE TABLE IF NOT EXISTS flag_board_card (
   card       JSONB NOT NULL,
   PRIMARY KEY (guild_id, case_id)
 );
+CREATE TABLE IF NOT EXISTS cohort_alert_post (
+  guild_id  TEXT NOT NULL,
+  alert_key TEXT NOT NULL,
+  posted_at BIGINT NOT NULL,
+  PRIMARY KEY (guild_id, alert_key)
+);
