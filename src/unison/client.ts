@@ -395,7 +395,7 @@ export const FLAG_REASONS = ["spam", "wrong_song", "offensive"] as const
 
 export type FlagReason = (typeof FLAG_REASONS)[number]
 
-type FlagStatus = "open" | "removed" | "kept"
+type FlagStatus = "open" | "removed" | "kept" | "lapsed"
 
 interface FlagReport {
 	reason: FlagReason
@@ -813,7 +813,7 @@ function parsePendingRevision(value: unknown): PendingRevisionCard | null {
 	}
 }
 
-const FLAG_STATUSES: FlagStatus[] = ["open", "removed", "kept"]
+const FLAG_STATUSES: FlagStatus[] = ["open", "removed", "kept", "lapsed"]
 
 function isFlagReason(value: unknown): value is FlagReason {
 	return typeof value === "string" && (FLAG_REASONS as readonly string[]).includes(value)
